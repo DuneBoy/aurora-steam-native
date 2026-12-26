@@ -26,7 +26,7 @@ Signed-off-by: AxxzyWasTaken <axxzytte@gmail.com>
  1 file changed, 273 insertions(+), 6 deletions(-)
 
 diff --git a/dlls/ntdll/unix/sync.c b/dlls/ntdll/unix/sync.c
-index d542eac..c771b41 100644
+index d542eac..0618cb8 100644
 --- a/dlls/ntdll/unix/sync.c
 +++ b/dlls/ntdll/unix/sync.c
 @@ -39,6 +39,9 @@
@@ -94,11 +94,7 @@ index d542eac..c771b41 100644
 +
 +    if (!__atomic_compare_exchange_n( &alert_spin_init_state, &expected, 1, FALSE,
 +                                      __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE ))
-+    {
-+        while (__atomic_load_n( &alert_spin_init_state, __ATOMIC_ACQUIRE ) == 1)
-+            __asm__ volatile( "isb" );
 +        return;
-+    }
 +
 +    {
 +        const char *env = getenv( "WINE_ALERT_SPIN_US" );
@@ -152,7 +148,11 @@ index d542eac..c771b41 100644
 +static inline ULONG alert_spin_get_max_ticks( void )
 +{
 +    if (__builtin_expect( __atomic_load_n( &alert_spin_init_state, __ATOMIC_ACQUIRE ) != 2, 0 ))
++    {
 +        alert_spin_init_slow();
++        if (__atomic_load_n( &alert_spin_init_state, __ATOMIC_ACQUIRE ) != 2)
++            return 0;
++    }
 +    if (__builtin_expect( alert_simulate_sched_quantum, 0 ))
 +        return 0;
 +    return alert_spin_max_ticks;
