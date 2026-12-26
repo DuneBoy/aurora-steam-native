@@ -201,7 +201,8 @@ detected tiers. See `docs/heterogeneous-core-pinner.md` for details.
 
 Cyberpunk 2077 stutters when it starts workers for many CPUs. On computers with
 more than eight, the launcher makes GE-Proton and Aurora Proton show it six to
-eight performance cores, the most efficient ones first. Other games see every
+eight performance cores (the most efficient ones first on laptops, or the
+fastest ones first on AC-only desktops). Other games see every
 CPU. Set the launch option `AURORA_CPU_TOPOLOGY=0 %command%` to turn this off, or
 set `WINE_CPU_TOPOLOGY` to choose the CPUs yourself. See `docs/cpu-topology.md`.
 

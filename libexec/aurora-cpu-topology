@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 SYSFS_CPU_ROOT = Path("/sys/devices/system/cpu")
+SYSFS_POWER_SUPPLY_ROOT = Path("/sys/class/power_supply")
 # Cyberpunk 2077
 GAMES = frozenset({"1091500"})
 MIN_CPUS = 6
@@ -79,7 +80,26 @@ def choose(clusters):
     return None
 
 
-def cpu_topology(root=SYSFS_CPU_ROOT):
+def has_system_battery(power_supply_root=SYSFS_POWER_SUPPLY_ROOT):
+    """Whether the machine has a system battery (laptop) rather than AC-only desktop power."""
+    try:
+        entries = list(power_supply_root.iterdir())
+    except OSError:
+        return True
+    for entry in entries:
+        try:
+            if (entry / "type").read_text(encoding="ascii").strip() != "Battery":
+                continue
+            scope = entry / "scope"
+            if scope.exists() and scope.read_text(encoding="ascii").strip() == "Device":
+                continue
+            return True
+        except OSError:
+            return True
+    return False
+
+
+def cpu_topology(root=SYSFS_CPU_ROOT, power_supply_root=SYSFS_POWER_SUPPLY_ROOT):
     """A WINE_CPU_TOPOLOGY value, or None to leave every CPU visible."""
     try:
         cpus = read_cpus(root / "online")
@@ -97,19 +117,22 @@ def cpu_topology(root=SYSFS_CPU_ROOT):
         for strength in {strengths[cpu] for cpu in group & usable}:
             cluster = sorted(cpu for cpu in group & usable if strengths[cpu] == strength)
             tiers.setdefault(strength, []).append(cluster)
-    # The weakest performance cores use the least power. Mix strengths only
-    # when no single one has enough CPUs.
-    candidates = [tiers[strength] for strength in sorted(tiers)]
+    # On battery-equipped laptops, prefer the weakest performance cores to
+    # preserve GPU power headroom. On AC-only desktops (no system battery),
+    # prefer the strongest single-die performance cores. Mix strengths only
+    # when no single tier has enough CPUs.
+    prefer_strongest = not has_system_battery(power_supply_root)
+    candidates = [tiers[strength] for strength in sorted(tiers, reverse=prefer_strongest)]
     candidates.append([cluster for clusters in candidates for cluster in clusters])
     chosen = next(filter(None, map(choose, candidates)), None)
     return f"{len(chosen)}:{','.join(map(str, chosen))}" if chosen else None
 
 
-def game_topology(env, root=SYSFS_CPU_ROOT):
+def game_topology(env, root=SYSFS_CPU_ROOT, power_supply_root=SYSFS_POWER_SUPPLY_ROOT):
     """The topology to add to a game's environment, or None to leave it alone."""
     if env.get("SteamAppId") not in GAMES or env.get("AURORA_CPU_TOPOLOGY") == "0" or "WINE_CPU_TOPOLOGY" in env:
         return None
-    return cpu_topology(root)
+    return cpu_topology(root, power_supply_root)
 
 
 def run_bundled_fix(stage):
