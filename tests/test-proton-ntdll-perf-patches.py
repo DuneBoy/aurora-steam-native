@@ -106,6 +106,10 @@ class TestProtonNtdllPerfPatches(unittest.TestCase):
 
         spin = (PROTON_DIR / "wine-arm64-alert-adaptive-spin.patch").read_text(encoding="utf-8")
         self.assertIn("if (expected == 0 && timeout && !timeout->QuadPart)\n+        {", spin)
+        # A thread killed or suspended during the setup must not hold up the others.
+        self.assertNotIn("while (__atomic_load_n( &alert_spin_init_state", spin)
+        self.assertIn("alert_spin_init_slow();\n+        if (__atomic_load_n( &alert_spin_init_state, "
+                      "__ATOMIC_ACQUIRE ) != 2)\n+            return 0;", spin)
 
     def test_slim_dispatcher_context_updates(self):
         slim = (PROTON_DIR / "wine-arm64-slim-syscall-dispatcher.patch").read_text(encoding="utf-8")
