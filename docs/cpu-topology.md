@@ -2,7 +2,7 @@
 
 `libexec/aurora-cpu-topology` picks a small group of performance cores and names them in `WINE_CPU_TOPOLOGY`. Wine then reports only those CPUs to the game and starts its threads on them. Cyberpunk 2077 (`1091500`) is the only game it changes.
 
-Only the M5 Max (12 Performance and 6 Super cores) has been measured. The choice on other computers follows from the rules below.
+The M5 Max laptop (12 Performance and 6 Super cores) and M5 Ultra desktop (24 Performance and 12 Super cores across two dies) have been measured. The choice on other computers follows from the rules below.
 
 ## Control
 
@@ -21,22 +21,24 @@ Steam starts the compatibility tool's `proton` directly, so nothing in the launc
 
 ## Which CPUs
 
-All of it comes from `/sys/devices/system/cpu`:
+CPU topology comes from `/sys/devices/system/cpu`, and desktop vs. laptop power is detected from `/sys/class/power_supply` (presence of a non-`Device`-scoped `Battery` entry; missing or unreadable sysfs defaults conservatively to laptop):
 
 1. With eight CPUs online or fewer, there is no limit.
 2. CPUs that share a cpufreq policy form a cluster. Every online CPU needs a policy and a `cpuinfo_max_freq`; otherwise there is no limit. Linux scales `cpu_capacity` by clock speed only with cpufreq, so the capacity alone can make efficiency cores look like performance cores.
 3. A performance core has at least 80% of the highest `cpuinfo_max_freq` and, when every online CPU has a `cpu_capacity`, also at least 65% of the largest one. All others are efficiency cores and are never used. Both are checked because an efficiency core can reach 70% of a performance core's clock, and because Linux reports 1024 for every CPU when the device tree lacks some capacities. Wine rejects CPU numbers equal to or above the number of online CPUs, so with a CPU offline the highest numbers are skipped too.
-4. The remaining cores are tried from the lowest capacity up, and from the lowest clock up where capacities are equal or missing. The first kind with at least six cores is used, taking up to eight cores from as few clusters as possible. One cluster of six is enough, so a second one is not woken for two more cores.
+4. On battery-equipped laptops, the remaining cores are tried from the lowest capacity up (and lowest clock up where capacities are equal or missing) to preserve GPU power headroom. On AC-only desktops with no system battery, they are tried from the highest capacity down (and highest clock down) so the game runs on the fastest cores. In either order, the first kind with at least six cores is used, taking up to eight cores from as few clusters as possible. One cluster of six is enough, so a second cluster is not woken for two more cores.
 5. If no single kind has six cores, all performance cores are considered together. With fewer than six in total, there is no limit.
 
-| Clusters | Result |
-|---|---|
-| 6 + 6 at 754, 6 at 1024 | `6:0,1,2,3,4,5` |
-| 4 + 4 at 754, 6 at 1024 | the eight cores at 754 |
-| 4 + 4 + 4 performance, 4 efficiency | eight performance cores |
-| 4 performance, 6 efficiency | no limit |
-| 4 performance, 4 efficiency | no limit |
-| any, without cpufreq | no limit |
+| Clusters | Power | Result |
+|---|---|---|
+| 6 + 6 at 754, 6 at 1024 | laptop (system battery) | `6:0,1,2,3,4,5` |
+| 6 + 6 at 754, 6 at 1024 (×2 dies) | desktop (AC only) | `6:12,13,14,15,16,17` |
+| 4 + 4 at 754, 6 at 1024 | laptop (system battery) | the eight cores at 754 |
+| 4 + 4 at 754, 6 at 1024 | desktop (AC only) | the six cores at 1024 |
+| 4 + 4 + 4 performance, 4 efficiency | either | eight performance cores |
+| 4 performance, 6 efficiency | either | no limit |
+| 4 performance, 4 efficiency | either | no limit |
+| any, without cpufreq | either | no limit |
 
 ## Other programs that place threads
 
