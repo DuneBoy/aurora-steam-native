@@ -41,6 +41,7 @@ EXPECTED_PATCHES = [
         ],
     ),
     ("wine-ntdll-virtual-query-seqlock.patch", ["dlls/ntdll/unix/virtual.c"]),
+    ("wine-ntdll-vkd3d-sibling-affinity.patch", ["dlls/ntdll/unix/thread.c"]),
 ]
 
 
@@ -160,6 +161,19 @@ class TestProtonNtdllPerfPatches(unittest.TestCase):
         cache = added("wine-ntdll-sync-cache-contention.patch")
         self.assertRegex(cache, r"__atomic_store_n\( &inproc_sync_cache\[\w+\], .*__ATOMIC_RELEASE \)")
         self.assertRegex(cache, r"__atomic_load_n\( &inproc_sync_cache\[\w+\], __ATOMIC_ACQUIRE \)")
+
+    def test_sibling_affinity_only_follows_the_topology_limit(self):
+        patch = (PROTON_DIR / "wine-ntdll-vkd3d-sibling-affinity.patch").read_text(encoding="utf-8")
+        added = "\n".join(line[1:] for line in patch.splitlines() if line.startswith("+"))
+        removed = [line for line in patch[patch.index("\n@@ "):].splitlines() if line.startswith("-")]
+        self.assertEqual(removed, [])
+        body = added[added.index("static void set_queue_thread_affinity("):]
+        # The name comes first, so other threads cost no system call.
+        steps = ("is_graphics_queue_thread( name, len )", "get_cpu_topology_override()", "init_cpu_placement )",
+                 "sched_getaffinity(", "CPU_EQUAL( &current, &allowed )", "find_sibling_cpus(", "sched_setaffinity(")
+        self.assertEqual(sorted(steps, key=body.index), list(steps))
+        self.assertNotIn("sched_setattr", added)  # a clamp would pull the threads to the Super cores
+        self.assertIn("vkd3d-sibling-affinity-test.c", DOC_PATH.read_text(encoding="utf-8"))
 
     def test_existing_guarded_ntdll_lock_intact(self):
         lock = json.loads((PROTON_DIR / "guarded-proton-source-lock.json").read_text(encoding="utf-8"))
