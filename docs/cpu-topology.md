@@ -26,12 +26,12 @@ CPU topology comes from `/sys/devices/system/cpu`, and desktop vs. laptop power 
 1. With eight CPUs online or fewer, there is no limit.
 2. CPUs that share a cpufreq policy form a cluster. Every online CPU needs a policy and a `cpuinfo_max_freq`; otherwise there is no limit. Linux scales `cpu_capacity` by clock speed only with cpufreq, so the capacity alone can make efficiency cores look like performance cores.
 3. A performance core has at least 80% of the highest `cpuinfo_max_freq` and, when every online CPU has a `cpu_capacity`, also at least 65% of the largest one. All others are efficiency cores and are never used. Both are checked because an efficiency core can reach 70% of a performance core's clock, and because Linux reports 1024 for every CPU when the device tree lacks some capacities. Wine rejects CPU numbers equal to or above the number of online CPUs, so with a CPU offline the highest numbers are skipped too.
-4. On battery-equipped laptops, the remaining cores are tried from the lowest capacity up (and lowest clock up where capacities are equal or missing) to preserve GPU power headroom. On AC-only desktops with no system battery, they are tried from the highest capacity down (and highest clock down) so the game runs on the fastest cores. In either order, the first kind with at least six cores is used, taking up to eight cores from as few clusters as possible. One cluster of six is enough, so a second cluster is not woken for two more cores.
+4. On battery-equipped laptops, the remaining cores are tried from the lowest capacity up (and lowest clock up where capacities are equal or missing) to preserve GPU power headroom. On AC-only desktops with no system battery, they are tried from the highest capacity down (and highest clock down) so the game runs on the fastest cores. In either order, the first kind with at least six cores is used, taking up to eight cores from as few clusters as possible. One cluster of six is enough, so a second cluster is not woken for two more cores. The exception is a laptop with two kinds of performance cores and at least ten of the slower kind: it uses ten of those, because six hold back the frame rate at low settings, and the faster cores stay free.
 5. If no single kind has six cores, all performance cores are considered together. With fewer than six in total, there is no limit.
 
 | Clusters | Power | Result |
 |---|---|---|
-| 6 + 6 at 754, 6 at 1024 | laptop (system battery) | `6:0,1,2,3,4,5` |
+| 6 + 6 at 754, 6 at 1024 | laptop (system battery) | `10:0,1,2,3,4,5,6,7,8,9` |
 | 6 + 6 at 754, 6 at 1024 (×2 dies) | desktop (AC only) | `6:12,13,14,15,16,17` |
 | 4 + 4 at 754, 6 at 1024 | laptop (system battery) | the eight cores at 754 |
 | 4 + 4 at 754, 6 at 1024 | desktop (AC only) | the six cores at 1024 |
@@ -45,6 +45,6 @@ CPU topology comes from `/sys/devices/system/cpu`, and desktop vs. laptop power 
 `WINE_CPU_TOPOLOGY` sets how many CPUs the game counts and where Wine starts each thread. A program that changes the affinity later still wins:
 
 - [`aurora-core-pin`](heterogeneous-core-pinner.md) finds its cores in sysfs and works as before. It moves the threads it knows to the Super cores and `wine_threadpool` to all Performance cores. The others stay on the limited set.
-- GameMode with `pin_cores=yes` moves every thread of a registered game to its own choice of cores, again every few seconds. The game still counts six CPUs but runs on GameMode's cores. `alarm-aurora` (`aurora-gamemode`) and `nixos-aurora` (`modules/gamemode.nix`) both set `pin_cores=yes` by default. The `steam` package of `alarm-aurora` also registers every game; `AURORA_STEAM_GAMEMODE=0` turns that off.
+- GameMode with `pin_cores=yes` moves every thread of a registered game to its own choice of cores, again every few seconds. The game still counts only the CPUs in the set but runs on GameMode's cores. `alarm-aurora` (`aurora-gamemode`) and `nixos-aurora` (`modules/gamemode.nix`) both set `pin_cores=yes` by default. The `steam` package of `alarm-aurora` also registers every game; `AURORA_STEAM_GAMEMODE=0` turns that off.
 
 A thread on a CPU outside the set gets that CPU's host number from `GetCurrentProcessorNumber`.

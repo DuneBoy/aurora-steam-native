@@ -30,6 +30,9 @@ M5_ULTRA = M5_MAX * 2
 SUPER, PERF, EFF = 4608000, 4380000, 3048000
 
 
+TEN = "10:0,1,2,3,4,5,6,7,8,9"
+
+
 def topology(count, *cpus):
     return f"{count}:{','.join(map(str, cpus))}"
 
@@ -75,8 +78,13 @@ class Selection(Case):
     def check(self, expected, clusters, *, supplies=(("macsmc-battery", "Battery", "System"),), **kwargs):
         self.assertEqual(MOD.cpu_topology(self.sysfs(clusters, **kwargs), self.power_supply(supplies)), expected)
 
-    def test_one_efficient_cluster_of_six_is_enough(self):
-        self.check("6:0,1,2,3,4,5", M5_MAX)
+    def test_ten_efficient_cores_when_faster_ones_stay_free(self):
+        self.check(TEN, M5_MAX)
+        # One cluster of six is enough when the slower kind has fewer than ten.
+        self.check(topology(6, *range(6)), [(6, 754, PERF), (3, 754, PERF), (6, 1024, SUPER)])
+        # Without a second kind of performance core, no faster ones stay free.
+        self.check(topology(6, *range(6)), [(6, 1024, SUPER)] * 2)
+        self.check(topology(6, *range(6)), [(6, 1024, SUPER)] * 2 + [(6, 400, EFF)])
 
     def test_desktop_prefers_strongest_single_die_cluster(self):
         self.check("6:12,13,14,15,16,17", M5_ULTRA, supplies=(("tps6598x-source-psy-1-06", "USB", None),))
@@ -86,20 +94,20 @@ class Selection(Case):
                    supplies=(("hid-mouse-battery", "Battery", "Device"), ("tps6598x-source-psy-1-06", "USB", None)))
 
     def test_missing_power_supply_falls_back_to_efficient_cores(self):
-        self.assertEqual(MOD.cpu_topology(self.sysfs(M5_MAX), self.tmp / "no-power-supply"), "6:0,1,2,3,4,5")
+        self.assertEqual(MOD.cpu_topology(self.sysfs(M5_MAX), self.tmp / "no-power-supply"), TEN)
 
     def test_unreadable_power_supply_entry_falls_back_to_efficient_cores(self):
         psy = self.power_supply((("macsmc-battery", "Battery", "System"),))
         (psy / "macsmc-battery" / "type").unlink()
-        self.assertEqual(MOD.cpu_topology(self.sysfs(M5_MAX), psy), "6:0,1,2,3,4,5")
+        self.assertEqual(MOD.cpu_topology(self.sysfs(M5_MAX), psy), TEN)
 
     def test_cluster_numbering_does_not_matter(self):
-        self.check("6:6,7,8,9,10,11", [M5_MAX[2], M5_MAX[0], M5_MAX[1]])
+        self.check(topology(10, *range(6, 16)), [M5_MAX[2], M5_MAX[0], M5_MAX[1]])
 
     def test_efficient_cores_come_before_one_large_fast_cluster(self):
         self.check(topology(8, *range(8)), [(4, 754, PERF), (4, 754, PERF), (6, 1024, SUPER)])
         self.check(topology(6, *range(6)), [(6, 754, PERF), (6, 1024, SUPER)])
-        self.check(topology(8, *range(8)), [(5, 754, PERF), (5, 754, PERF), (5, 1024, SUPER)])
+        self.check(TEN, [(5, 754, PERF), (5, 754, PERF), (5, 1024, SUPER)])
 
     def test_efficiency_cores_are_never_used(self):
         self.check(topology(8, *range(8)), [(4, 1024, SUPER)] * 3 + [(4, 400, EFF)])
@@ -124,7 +132,7 @@ class Selection(Case):
         self.check(topology(8, *range(8)), [(4, 754, PERF), (4, 1024, SUPER), (4, 300, EFF)])
 
     def test_offline_cpus_are_not_used(self):
-        self.check(topology(6, *range(6, 12)), M5_MAX, offline=(2,))
+        self.check(topology(10, 0, 1, 3, 4, *range(6, 12)), M5_MAX, offline=(2,))
 
     def test_cpu_numbers_wine_rejects_are_not_used(self):
         # With CPU 0 offline, Wine accepts CPUs up to 16 of 17 and up to 8 of 9.
@@ -143,7 +151,7 @@ class Selection(Case):
                 self.check(topology(6, *range(6, 12)), [(6, 754, 3199000), (6, 1024, 4000000)], capacity=capacity)
 
     def test_clock_speeds_without_cpu_capacity(self):
-        self.check("6:0,1,2,3,4,5", M5_MAX, capacity=False)
+        self.check(TEN, M5_MAX, capacity=False)
         # Efficiency cores at 68% of the clock of the performance cores.
         self.check(topology(6, *range(6, 12)), [(6, 0, 2748000), (6, 0, 4056000)], capacity=False)
         self.check(None, [(6, 0, 2748000), (4, 0, 4056000)], capacity=False)
@@ -156,7 +164,7 @@ class Selection(Case):
     def test_equal_capacities_do_not_hide_efficiency_cores(self):
         # Linux reports 1024 for every CPU when the device tree lacks some values.
         self.check(None, [(6, 1024, 2892000), (4, 1024, 4410000)])
-        self.check("6:0,1,2,3,4,5", [(count, 1024, clock) for count, _, clock in M5_MAX])
+        self.check(TEN, [(count, 1024, clock) for count, _, clock in M5_MAX])
 
     def test_no_choice_without_cpufreq(self):
         self.check(None, M5_MAX, cpufreq=False)
@@ -183,7 +191,7 @@ class Environment(Case):
         root = self.sysfs(M5_MAX)
         psy = self.power_supply()
         game = {"SteamAppId": CYBERPUNK}
-        self.assertEqual(MOD.game_topology(game, root, psy), "6:0,1,2,3,4,5")
+        self.assertEqual(MOD.game_topology(game, root, psy), TEN)
         for env in ({}, {"SteamAppId": "620"}, game | {"AURORA_CPU_TOPOLOGY": "0"},
                     game | {"WINE_CPU_TOPOLOGY": "4:0,1,2,3"}, game | {"WINE_CPU_TOPOLOGY": ""}):
             with self.subTest(env=env):
@@ -207,7 +215,7 @@ class Environment(Case):
         return session.env
 
     def test_fix_sets_the_games_environment(self):
-        self.assertEqual(self.run_fix({"SteamAppId": CYBERPUNK})["WINE_CPU_TOPOLOGY"], "6:0,1,2,3,4,5")
+        self.assertEqual(self.run_fix({"SteamAppId": CYBERPUNK})["WINE_CPU_TOPOLOGY"], TEN)
 
     def test_fix_keeps_what_proton_already_chose(self):
         env = {"SteamAppId": CYBERPUNK, "WINE_CPU_TOPOLOGY": "2:0,1"}
