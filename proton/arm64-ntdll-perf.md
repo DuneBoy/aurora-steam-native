@@ -13,6 +13,9 @@ Proton builds (timekeeping, syscall dispatch, cooperative yields, thread alerts 
 | `wine-arm64-fast-emulation-return.patch` | `dlls/ntdll/unix/signal_arm64.c` | Applies after `wine-arm64-slim-syscall-dispatcher.patch`. Clear stale `RESTORE_FLAGS_EMULATION` on native exception/APC/init dispatcher redirects and return directly in userspace to `KiUserEmulationDispatcher` on `NtContinue` instead of raising `SIGUSR2`, with `suspend_seq` seqlock and stack/FP fallback guards |
 | `wine-arm64-alert-futex.patch` | `dlls/ntdll/unix/sync.c` | 3-state futex protocol (`0=idle`, `1=alerted`, `2=waiting`) for `NtAlertThreadByThreadId`/`NtWaitForAlertByThreadId`, inline AArch64 `svc #0` futex helper, 128-byte padded `tid_alert_entry` preserving full 67M addressable TID range, and `tid_alert_blocks` bounds fix |
 | `wine-arm64-futex-queue-fast-wake.patch` | `dlls/ntdll/sync.c` | 128-byte aligned `futex_queues` on ARM64/ARM64EC and `seq_cst` waiters count so `RtlWakeAddressSingle`/`RtlWakeAddressAll` skip `queue->lock` on empty buckets |
+| `ge-proton11-9/wine-ntdll-srwlock-shared-waiters.patch` | `dlls/ntdll/sync.c` | GE-Proton11-9 only. Count shared SRW lock waiters in the upper 32 bits, so an exclusive release without waiters skips the wake |
+| `ge-proton11-9/wine-ntdll-futex-queue-ttas-hash.patch` | `dlls/ntdll/sync.c` | GE-Proton11-9 only. Read-only spin loop, release-store unlock and a better hash for `futex_queues`, and an early return from `RtlWaitOnAddress` when the value has already changed |
+| `ge-proton11-9/wine-ntdll-sync-cache-contention.patch` | `dlls/ntdll/sync.c`, `dlls/ntdll/unix/{sync.c,server.c}` | GE-Proton11-9 only. Uncontended SRW lock and critical section fast paths, condition variable wakes that return early without waiters, and `inproc_sync_cache` entries on their own cache lines |
 | `wine-arm64-alert-adaptive-spin.patch` | `dlls/ntdll/unix/sync.c` | Applies after `wine-arm64-alert-futex.patch`. Per-thread adaptive history-gated spin (`WINE_ALERT_SPIN_US`) in `NtWaitForAlertByThreadId` using the EL0 counter, disarming immediately on long waits (`>= 500 us`) and all timeouts (including zero-timeout polls) |
 | `wine-arm64-yield-spin-backoff.patch` | `dlls/ntdll/unix/{sync.c,server.c,unix_private.h}` | Bound sustained explicit yields on Linux ARM64 while preserving internal wait yields |
 | `wine-ntdll-unwind-seqlock-cache.patch` | `dlls/ntdll/unwind.c`, `dlls/ntdll/signal_{arm,arm64,arm64ec,x86_64}.c` | 512-entry lockless seqlock cache in `RtlLookupFunctionEntry` backed by a seqlock-guarded sorted module exception directory table, generation invalidation on dynamic/module table mutations, precedence clamping against earlier dynamic tables/modules, and zero-initialized `UNWIND_HISTORY_TABLE` locals |
@@ -188,7 +191,22 @@ For the PE library use `wine-arm64-el0-qpc.patch`,
 the waiter's acquire load with a release after removing the entry and
 decrementing the count. Wake-all must copy the thread ID before the
 release because the stack entry can then disappear. Keep the top-level
-queue patch for 11-16. Skip the [exception record patch](arm64ec-exception-record.md)
+queue patch for 11-16.
+
+After all the other patches apply, in this order,
+`ge-proton11-9/wine-ntdll-srwlock-shared-waiters.patch`,
+`ge-proton11-9/wine-ntdll-futex-queue-ttas-hash.patch` and
+`ge-proton11-9/wine-ntdll-sync-cache-contention.patch`. They are
+aurora-silicon/wine pull requests 2, 19 and 20 on the 11-9 tree, and each
+needs the one before it. The last one changes both sides, so ship the
+`ntdll.so` and `ntdll.dll` of one build together. The wineserver protocol
+does not change.
+
+FEX checks the code of `RtlReleaseSRWLockExclusive` in `ntdll.dll` before it
+handles that call itself. It accepts the function with these patches and
+rejects the one without them.
+
+ Skip the [exception record patch](arm64ec-exception-record.md)
 on 11-9.
 
 Build both PE views with `--enable-archs=arm64ec,aarch64` and run
@@ -222,9 +240,12 @@ The patches split by side:
   `wine-arm64-fast-emulation-return.patch`, `wine-arm64-alert-futex.patch`,
   `wine-arm64-alert-adaptive-spin.patch`, `wine-arm64-yield-spin-backoff.patch`
   and `wine-ntdll-virtual-query-seqlock.patch`.
+- Both sides: `ge-proton11-9/wine-ntdll-sync-cache-contention.patch`.
 - PE side (an ARM64X `ntdll.dll` rebuild): `wine-arm64-el0-qpc.patch`,
-  `wine-arm64-futex-queue-fast-wake.patch` and
-  `wine-ntdll-unwind-seqlock-cache.patch`.
+  `wine-arm64-futex-queue-fast-wake.patch`,
+  `wine-ntdll-unwind-seqlock-cache.patch`,
+  `ge-proton11-9/wine-ntdll-srwlock-shared-waiters.patch` and
+  `ge-proton11-9/wine-ntdll-futex-queue-ttas-hash.patch`.
 
 ## GE-Proton11-16 evidence before yield backoff
 

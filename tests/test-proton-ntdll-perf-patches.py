@@ -19,6 +19,12 @@ EXPECTED_PATCHES = [
     ("wine-arm64-alert-futex.patch", ["dlls/ntdll/unix/sync.c"]),
     ("wine-arm64-futex-queue-fast-wake.patch", ["dlls/ntdll/sync.c"]),
     ("ge-proton11-9/wine-arm64-futex-queue-fast-wake.patch", ["dlls/ntdll/sync.c"]),
+    ("ge-proton11-9/wine-ntdll-srwlock-shared-waiters.patch", ["dlls/kernel32/tests/sync.c", "dlls/ntdll/sync.c"]),
+    ("ge-proton11-9/wine-ntdll-futex-queue-ttas-hash.patch", ["dlls/ntdll/sync.c"]),
+    (
+        "ge-proton11-9/wine-ntdll-sync-cache-contention.patch",
+        ["dlls/kernel32/tests/sync.c", "dlls/ntdll/sync.c", "dlls/ntdll/unix/server.c", "dlls/ntdll/unix/sync.c"],
+    ),
     ("wine-arm64-alert-adaptive-spin.patch", ["dlls/ntdll/unix/sync.c"]),
     (
         "wine-arm64-yield-spin-backoff.patch",
@@ -142,6 +148,18 @@ class TestProtonNtdllPerfPatches(unittest.TestCase):
         self.assertEqual(added.count("WritePointerRelease"), 2)
         self.assertLess(added.index("tid = entry->tid"), added.index("WritePointerRelease"))
         self.assertIn("tids[count++] = (HANDLE)(ULONG_PTR)tid;", added)
+
+    def test_ge11_9_sync_patches_keep_shutdown_check_and_cache_ordering(self):
+        def added(name):
+            patch = (PROTON_DIR / "ge-proton11-9" / name).read_text(encoding="utf-8")
+            return "\n".join(line[1:] for line in patch.splitlines() if line.startswith("+"))
+
+        # The new 64-bit wait loop must end with the process, like the old one.
+        self.assertIn("terminate_process_on_shutdown();", added("wine-ntdll-srwlock-shared-waiters.patch"))
+        # GE's tree has no release store of the cache blocks, which the acquire loads need.
+        cache = added("wine-ntdll-sync-cache-contention.patch")
+        self.assertRegex(cache, r"__atomic_store_n\( &inproc_sync_cache\[\w+\], .*__ATOMIC_RELEASE \)")
+        self.assertRegex(cache, r"__atomic_load_n\( &inproc_sync_cache\[\w+\], __ATOMIC_ACQUIRE \)")
 
     def test_existing_guarded_ntdll_lock_intact(self):
         lock = json.loads((PROTON_DIR / "guarded-proton-source-lock.json").read_text(encoding="utf-8"))
