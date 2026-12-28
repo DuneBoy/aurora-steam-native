@@ -23,6 +23,9 @@ SYSFS_POWER_SUPPLY_ROOT = Path("/sys/class/power_supply")
 GAMES = frozenset({"1091500"})
 MIN_CPUS = 6
 MAX_CPUS = 8
+# A game limited to the slower of two kinds of performance cores needs more of
+# them to keep up when the CPU sets the frame rate. The faster ones stay free.
+SHARED_CPUS = 10
 # Performance cores reach these shares of the highest clock and of the largest
 # cpu_capacity. Neither value is enough alone: an efficiency core can reach 70%
 # of a performance core's clock, and Linux reports equal capacities when the
@@ -70,13 +73,13 @@ def read_groups(root, cpus):
     return groups
 
 
-def choose(clusters):
-    """Up to MAX_CPUS from the fewest clusters that hold MIN_CPUS, or None."""
+def choose(clusters, least=MIN_CPUS, most=MAX_CPUS):
+    """Up to `most` CPUs from the fewest clusters that hold `least`, or None."""
     chosen = []
     for cluster in sorted(clusters, key=lambda cpus: (-len(cpus), cpus)):
         chosen += cluster
-        if len(chosen) >= MIN_CPUS:
-            return sorted(chosen[:MAX_CPUS])
+        if len(chosen) >= least:
+            return sorted(chosen[:most])
     return None
 
 
@@ -123,8 +126,11 @@ def cpu_topology(root=SYSFS_CPU_ROOT, power_supply_root=SYSFS_POWER_SUPPLY_ROOT)
     # when no single tier has enough CPUs.
     prefer_strongest = not has_system_battery(power_supply_root)
     candidates = [tiers[strength] for strength in sorted(tiers, reverse=prefer_strongest)]
+    chosen = None
+    if len(tiers) > 1 and not prefer_strongest:
+        chosen = choose(candidates[0], SHARED_CPUS, SHARED_CPUS)
     candidates.append([cluster for clusters in candidates for cluster in clusters])
-    chosen = next(filter(None, map(choose, candidates)), None)
+    chosen = chosen or next(filter(None, map(choose, candidates)), None)
     return f"{len(chosen)}:{','.join(map(str, chosen))}" if chosen else None
 
 
