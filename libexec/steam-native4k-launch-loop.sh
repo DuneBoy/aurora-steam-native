@@ -62,7 +62,9 @@ ulimit -Sn "$(ulimit -Hn)" 2>/dev/null || true
 # prefer the Aurora provider, built from the same Mesa source as the host
 # driver, when it is installed and the caller did not choose one.
 AURORA_FEX_GRAPHICS_PROVIDER=${AURORA_FEX_GRAPHICS_PROVIDER:-/usr/share/guestos/aurora-fex-mesa/graphics_provider.json}
-if [ -z "${STEAM_COMPAT_GRAPHICS_PROVIDER:-}" ] && [ -r "$AURORA_FEX_GRAPHICS_PROVIDER" ]; then
+if [ -z "${STEAM_COMPAT_GRAPHICS_PROVIDER:-}" ] &&
+   [ -z "${PRESSURE_VESSEL_GRAPHICS_PROVIDER:-}" ] &&
+   [ -r "$AURORA_FEX_GRAPHICS_PROVIDER" ]; then
  export STEAM_COMPAT_GRAPHICS_PROVIDER=$AURORA_FEX_GRAPHICS_PROVIDER
 fi
 # Leave PROTON_ENABLE_WAYLAND unset by default so Proton presents through
