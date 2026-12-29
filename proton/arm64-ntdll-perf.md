@@ -20,6 +20,7 @@ Proton builds (timekeeping, syscall dispatch, cooperative yields, thread alerts 
 | `wine-arm64-yield-spin-backoff.patch` | `dlls/ntdll/unix/{sync.c,server.c,unix_private.h}` | Bound sustained explicit yields on Linux ARM64 while preserving internal wait yields |
 | `wine-ntdll-unwind-seqlock-cache.patch` | `dlls/ntdll/unwind.c`, `dlls/ntdll/signal_{arm,arm64,arm64ec,x86_64}.c` | 512-entry lockless seqlock cache in `RtlLookupFunctionEntry` backed by a seqlock-guarded sorted module exception directory table, generation invalidation on dynamic/module table mutations, precedence clamping against earlier dynamic tables/modules, and zero-initialized `UNWIND_HISTORY_TABLE` locals |
 | `wine-ntdll-virtual-query-seqlock.patch` | `dlls/ntdll/unix/virtual.c` | Nesting-safe 64-bit `virtual_seq` seqlock and lockless value-copy view cache (256-entry direct-mapped + 16-entry ring) for current-process `NtQueryVirtualMemory(MemoryBasicInformation)` |
+| `ge-proton11-9/wine-ntdll-virtual-free-prezap.patch` | `dlls/ntdll/unix/virtual.c` | GE-Proton11-9 only. Applies after `wine-ntdll-virtual-query-seqlock.patch`. Pre-zap large (`>= 256 KiB`) private anonymous `valloc` views with `madvise(MADV_DONTNEED)` outside `virtual_mutex` during `NtFreeVirtualMemory`, serializing colliding callers with `VPROT_FREEING` |
 | `wine-ntdll-vkd3d-sibling-affinity.patch` | `dlls/ntdll/unix/thread.c` | Under `WINE_CPU_TOPOLOGY`, moves the vkd3d-proton and DXVK queue and fence threads to equivalent CPUs outside the set |
 
 ## Details
@@ -168,6 +169,22 @@ locklessly) for current-process `NtQueryVirtualMemory(MemoryBasicInformation)`.
 semantics; misses, `SEC_RESERVE` views, and concurrent writer contention fall
 back to the locked path.
 
+`ge-proton11-9/wine-ntdll-virtual-free-prezap.patch` (stacked on
+`wine-ntdll-virtual-query-seqlock.patch`, port of `aurora-silicon/wine` PR #24)
+avoids holding `virtual_mutex` (and an odd `virtual_seq`) across multi-ms
+kernel PTE teardown and folio reclamation when `NtFreeVirtualMemory`
+(`MEM_RELEASE` or `MEM_DECOMMIT`) tears down large (`>= 256 KiB`) private
+anonymous `valloc` views. When `virtual_seq_depth == 0` and none of the
+excluded flags (`VPROT_SYSTEM`, `VPROT_WRITEWATCH`, `VPROT_PLACEHOLDER`,
+`VPROT_FREE_PLACEHOLDER`, `VPROT_NATIVE`, `VPROT_FREEING`) are set, it pins
+the view with `VPROT_FREEING` (`0x2000`), releases `virtual_mutex` while
+staying inside the uninterrupted signal section, runs `madvise(MADV_DONTNEED)`
+with the OS VMA still mapped, then re-acquires `virtual_mutex`, clears
+`VPROT_FREEING`, runs `free_pages()`/`decommit_pages()`, and wakes any
+colliding waiters via `FUTEX_WAKE_PRIVATE`. Concurrent callers touching a
+`VPROT_FREEING` view wait on `virtual_freeing_seq` and retry, and
+`virtual_view_cache_record()` skips `VPROT_FREEING` views.
+
 ### GPU queue threads next to a CPU limit
 
 `WINE_CPU_TOPOLOGY` keeps every thread of a game on a few CPUs, so that the
@@ -275,6 +292,12 @@ does not change.
 `wine-ntdll-vkd3d-sibling-affinity.patch` applies with zero fuzz after those
 and doesn't depend on any of them.
 
+`ge-proton11-9/wine-ntdll-virtual-free-prezap.patch` is `aurora-silicon/wine`
+pull request 24 on the 11-9 tree. It applies with zero fuzz after
+`wine-ntdll-virtual-query-seqlock.patch` (and after the full 11-9 patch stack
+above), changes only the Unix library (`ntdll.so`), and leaves the wineserver
+protocol and PE `ntdll.dll` exports unchanged.
+
 FEX checks the code of `RtlReleaseSRWLockExclusive` in `ntdll.dll` before it
 handles that call itself. It accepts the function with these patches and
 rejects the one without them.
@@ -312,7 +335,8 @@ The patches split by side:
 - Unix side (a `ntdll.so` rebuild): `wine-arm64-slim-syscall-dispatcher.patch`,
   `wine-arm64-fast-emulation-return.patch`, `wine-arm64-alert-futex.patch`,
   `wine-arm64-alert-adaptive-spin.patch`, `wine-arm64-yield-spin-backoff.patch`,
-  `wine-ntdll-virtual-query-seqlock.patch` and
+  `wine-ntdll-virtual-query-seqlock.patch`,
+  `ge-proton11-9/wine-ntdll-virtual-free-prezap.patch` and
   `wine-ntdll-vkd3d-sibling-affinity.patch`.
 - Both sides: `ge-proton11-9/wine-ntdll-sync-cache-contention.patch`.
 - PE side (an ARM64X `ntdll.dll` rebuild): `wine-arm64-el0-qpc.patch`,
