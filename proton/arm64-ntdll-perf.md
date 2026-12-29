@@ -20,6 +20,7 @@ Proton builds (timekeeping, syscall dispatch, cooperative yields, thread alerts 
 | `wine-arm64-yield-spin-backoff.patch` | `dlls/ntdll/unix/{sync.c,server.c,unix_private.h}` | Bound sustained explicit yields on Linux ARM64 while preserving internal wait yields |
 | `wine-ntdll-unwind-seqlock-cache.patch` | `dlls/ntdll/unwind.c`, `dlls/ntdll/signal_{arm,arm64,arm64ec,x86_64}.c` | 512-entry lockless seqlock cache in `RtlLookupFunctionEntry` backed by a seqlock-guarded sorted module exception directory table, generation invalidation on dynamic/module table mutations, precedence clamping against earlier dynamic tables/modules, and zero-initialized `UNWIND_HISTORY_TABLE` locals |
 | `wine-ntdll-virtual-query-seqlock.patch` | `dlls/ntdll/unix/virtual.c` | Nesting-safe 64-bit `virtual_seq` seqlock and lockless value-copy view cache (256-entry direct-mapped + 16-entry ring) for current-process `NtQueryVirtualMemory(MemoryBasicInformation)` |
+| `wine-ntdll-vkd3d-sibling-affinity.patch` | `dlls/ntdll/unix/thread.c` | Under `WINE_CPU_TOPOLOGY`, moves the vkd3d-proton and DXVK queue and fence threads to equivalent CPUs outside the set |
 
 ## Details
 
@@ -167,6 +168,75 @@ locklessly) for current-process `NtQueryVirtualMemory(MemoryBasicInformation)`.
 semantics; misses, `SEC_RESERVE` views, and concurrent writer contention fall
 back to the locked path.
 
+### GPU queue threads next to a CPU limit
+
+`WINE_CPU_TOPOLOGY` keeps every thread of a game on a few CPUs, so that the
+game starts fewer workers. On the M5 Max laptop,
+[`aurora-cpu-topology`](../docs/cpu-topology.md) gives Cyberpunk 2077 the
+medium cores 0-9. A scheduler trace shows vkd3d-proton's `vkd3d_queue` and
+`vkd3d_fence` threads waiting there behind the game's workers while the medium
+cores 10 and 11 are idle. After a worker wakes them, they take up to 0.6 and
+2.1 ms to run at the 95th percentile. vkd3d-proton can't fix this itself,
+because Windows affinity masks only cover the CPUs in the set.
+
+`wine-ntdll-vkd3d-sibling-affinity.patch` moves these threads when they get
+their name. It covers `vkd3d_queue`, `vkd3d_fence`, `dxvk-submit` and
+`dxvk-queue`. Any other name costs one string comparison.
+
+A thread moves only if all of this holds:
+
+- `WINE_CPU_TOPOLOGY` is set and Wine accepted it.
+- The thread still has exactly that affinity, so nothing else has placed it.
+- All CPUs in the set have the same `cpu_capacity`, `cpuinfo_max_freq` and
+  `physical_package_id`. The new CPUs must match them. The clock is compared
+  because Linux reports the same capacity for every CPU when the device tree
+  lacks some.
+- Online CPUs outside the set share a cluster (`cluster_cpus_list`) with at
+  least one CPU in the set.
+
+Restricting moves to clusters the set already uses avoids waking an idle
+cluster (matching `aurora-cpu-topology`'s single-cluster rule), keeps threads
+on their own die on multi-die systems such as the M5 Ultra, and refuses to
+guess when cluster metadata is missing.
+
+| Computer | Set | Queue and fence threads |
+|---|---|---|
+| M5 Max | 0-9 | 10-11 |
+| M4 Pro / M4 Max (14-core) | 4-11 | 12-13 |
+| M5 Max | 0-5 (one full cluster) | not moved |
+| M4 Max (16-core) | 4-9 (one full cluster) | not moved |
+| M5 Max, M5 Ultra | 12-17, all Super cores of a die | not moved |
+| M5 Ultra | 0-9 | 10-11 |
+| any | all performance cores of one kind, or mixed kinds | not moved |
+
+`AURORA_VKD3D_SIBLING_AFFINITY=0` turns this off. Note that on aarch64,
+GE-Proton converts an inherited affinity mask (such as `taskset -c 0-9 %command%`)
+into `WINE_CPU_TOPOLOGY`, so set `AURORA_VKD3D_SIBLING_AFFINITY=0` if you want
+an explicit `taskset` to pin these threads strictly inside the mask; cgroup
+cpusets are always respected by the kernel. Sysfs is read once per process,
+when the first of these threads starts. If it can't be read, or the kernel
+refuses the new affinity, the thread stays where it is.
+
+Wine sets a thread's affinity when the thread starts, before it can have a
+name, and doesn't set it again on its own. A later `SetThreadAffinityMask()` or
+`SetProcessAffinityMask()` moves the thread back into the set. The affinity
+Windows code reads doesn't change. Threads that the Vulkan driver creates from
+a moved thread start with the new affinity.
+
+In the Cyberpunk 2077 benchmark on the M5 Max laptop (1920x1200 Low,
+`WINE_CPU_TOPOLOGY=10:0-9`, X11 direct scanout 13/13, max fans, 0 GPU faults),
+`/proc/<pid>/task/*/status` with this patch built into `ntdll.so` confirmed all
+four `vkd3d_fence`, all five `vkd3d_queue`, and the spawned `hk-compute-kick`
+threads ran with `Cpus_allowed_list: 10-11` while `GameThread`,
+`redDispatcher1`, `vkd3d-disk$`, and `vkd3d-swapchain` stayed on `0-9`.
+Quarter 4 frame time dropped from 6.82 ms to 6.74 / 6.77 ms on `daily42`
+(145.52 vs 145.36 / 145.33 FPS overall) and from 6.84 ms to 6.70 ms (-140 us)
+on the cross-queue firmware-wait kernel (146.09 -> 146.35 FPS, even with a
+single-second pstate-1 dip on the candidate run). An earlier single run that
+moved the same threads externally on top of a local Borealis build reached
+147.41 FPS (Q4 6.69 ms) against 145.21 / 144.89 FPS. No other computer or game
+has been measured yet.
+
 ## Where it applies
 
 The original seven optimizations were verified with zero fuzz against the
@@ -201,6 +271,9 @@ aurora-silicon/wine pull requests 2, 19 and 20 on the 11-9 tree, and each
 needs the one before it. The last one changes both sides, so ship the
 `ntdll.so` and `ntdll.dll` of one build together. The wineserver protocol
 does not change.
+
+`wine-ntdll-vkd3d-sibling-affinity.patch` applies with zero fuzz after those
+and doesn't depend on any of them.
 
 FEX checks the code of `RtlReleaseSRWLockExclusive` in `ntdll.dll` before it
 handles that call itself. It accepts the function with these patches and
@@ -238,8 +311,9 @@ The patches split by side:
 
 - Unix side (a `ntdll.so` rebuild): `wine-arm64-slim-syscall-dispatcher.patch`,
   `wine-arm64-fast-emulation-return.patch`, `wine-arm64-alert-futex.patch`,
-  `wine-arm64-alert-adaptive-spin.patch`, `wine-arm64-yield-spin-backoff.patch`
-  and `wine-ntdll-virtual-query-seqlock.patch`.
+  `wine-arm64-alert-adaptive-spin.patch`, `wine-arm64-yield-spin-backoff.patch`,
+  `wine-ntdll-virtual-query-seqlock.patch` and
+  `wine-ntdll-vkd3d-sibling-affinity.patch`.
 - Both sides: `ge-proton11-9/wine-ntdll-sync-cache-contention.patch`.
 - PE side (an ARM64X `ntdll.dll` rebuild): `wine-arm64-el0-qpc.patch`,
   `wine-arm64-futex-queue-fast-wake.patch`,
@@ -316,6 +390,13 @@ the target runtime.
 `tests/test-yield-spin-backoff.py` needs no Wine tree and runs in CI. It compiles
 `NtYieldExecution()` from the patch and checks how late a caller notices the end
 of waits from 0.1 to 33 ms, and that an idle thread still gets to the long sleep.
+
+## Testing thread placement
+
+`tests/test-vkd3d-sibling-affinity.py` needs no Wine tree and runs in CI. It
+takes the code out of the patch, builds it with `vkd3d-sibling-affinity-test.c`
+and runs it, also under ASan and UBSan, on sysfs trees of the M1, M4, M4 Max
+and M5 family.
 
 ## Running the verification test
 

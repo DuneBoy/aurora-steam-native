@@ -4,8 +4,11 @@ on:
   pull_request:
     paths:
       - proton/guarded-proton-source-lock.json
+      - proton/vkd3d-sibling-affinity-test.c
       - proton/wine-arm64-yield-spin-backoff.patch
+      - proton/wine-ntdll-vkd3d-sibling-affinity.patch
       - tests/test-proton-ntdll-perf-patches.py
+      - tests/test-vkd3d-sibling-affinity.py
       - tests/test-yield-spin-backoff.py
       - .github/workflows/yield-spin-backoff.yml
 
@@ -22,3 +25,4 @@ jobs:
           persist-credentials: false
       - run: python3 tests/test-yield-spin-backoff.py -v
       - run: python3 tests/test-proton-ntdll-perf-patches.py -v
+      - run: python3 tests/test-vkd3d-sibling-affinity.py -v
