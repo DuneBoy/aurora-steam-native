@@ -41,6 +41,7 @@ EXPECTED_PATCHES = [
         ],
     ),
     ("wine-ntdll-virtual-query-seqlock.patch", ["dlls/ntdll/unix/virtual.c"]),
+    ("ge-proton11-9/wine-ntdll-virtual-free-prezap.patch", ["dlls/ntdll/unix/virtual.c"]),
     ("wine-ntdll-vkd3d-sibling-affinity.patch", ["dlls/ntdll/unix/thread.c"]),
 ]
 
@@ -161,6 +162,30 @@ class TestProtonNtdllPerfPatches(unittest.TestCase):
         cache = added("wine-ntdll-sync-cache-contention.patch")
         self.assertRegex(cache, r"__atomic_store_n\( &inproc_sync_cache\[\w+\], .*__ATOMIC_RELEASE \)")
         self.assertRegex(cache, r"__atomic_load_n\( &inproc_sync_cache\[\w+\], __ATOMIC_ACQUIRE \)")
+
+    def test_ge11_9_virtual_free_prezap_invariants(self):
+        patch = (PROTON_DIR / "ge-proton11-9/wine-ntdll-virtual-free-prezap.patch").read_text(encoding="utf-8")
+        added = "\n".join(line[1:] for line in patch.splitlines() if line.startswith("+"))
+        self.assertIn("#define VPROT_FREEING          0x2000", added)
+        self.assertIn("VIRTUAL_UNMAP_PREZAP_MIN (256 * 1024)", added)
+        self.assertIn("VPROT_SYSTEM | VPROT_WRITEWATCH | VPROT_PLACEHOLDER |", added)
+        self.assertIn("VPROT_FREE_PLACEHOLDER | VPROT_NATIVE | VPROT_FREEING", added)
+        self.assertIn("if (!view || !view->size || (view->protect & (SEC_RESERVE | VPROT_FREEING))) return;", added)
+        self.assertIn("if ((view->protect & VPROT_NATIVE) && !(view->protect & VPROT_FREEING))", added)
+        self.assertIn("if (!virtual_seq_depth &&", added)
+        self.assertIn("view->protect |= VPROT_FREEING;", added)
+        self.assertIn("mutex_unlock( &virtual_mutex );", added)
+        self.assertIn("madvise( prezap_start, prezap_len, MADV_DONTNEED );", added)
+        self.assertIn("mutex_lock( &virtual_mutex );", added)
+        self.assertIn("view->protect &= ~VPROT_FREEING;", added)
+        self.assertIn("if (prezapped) wake_virtual_freeing_locked();", added)
+        self.assertGreaterEqual(added.count("wait_virtual_freeing_locked();"), 10)
+        self.assertNotIn("getenv", added)
+
+        doc_text = DOC_PATH.read_text(encoding="utf-8")
+        unix_side_match = re.search(r"- Unix side \(a `ntdll\.so` rebuild\):(.+?)\n- Both sides", doc_text, re.DOTALL)
+        self.assertIsNotNone(unix_side_match, "missing Unix side bullet in arm64-ntdll-perf.md")
+        self.assertIn("ge-proton11-9/wine-ntdll-virtual-free-prezap.patch", unix_side_match.group(1))
 
     def test_sibling_affinity_only_follows_the_topology_limit(self):
         patch = (PROTON_DIR / "wine-ntdll-vkd3d-sibling-affinity.patch").read_text(encoding="utf-8")
