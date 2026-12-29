@@ -1,3 +1,23 @@
+> [!IMPORTANT]
+> **The carried `proton/*.patch` queue in this repository is frozen.**
+>
+> All carried Wine, vkd3d-proton and DXVK patches have been ported to their
+> dedicated Aurora Silicon forks and wired together with FEX in
+> [aurora-silicon/Proton](https://github.com/aurora-silicon/Proton)
+> (`main` @ `bcef35274d`).
+>
+> **Send all new Proton, Wine, vkd3d-proton, DXVK and FEX pull requests to:**
+> - **Proton (superproject):** https://github.com/aurora-silicon/Proton
+> - **Wine:** https://github.com/aurora-silicon/wine
+> - **vkd3d-proton:** https://github.com/aurora-silicon/vkd3d-proton
+> - **DXVK:** https://github.com/aurora-silicon/dxvk
+> - **FEX:** https://github.com/aurora-silicon/fex
+>
+> The existing `proton/*.patch` files remain on `main` temporarily until the
+> 2 January 2027 patch-based update ships, after which they will be removed
+> (keeping only [`aurora-proton`](aurora-proton)). Do not open new patch PRs
+> under `proton/` here.
+
 # Wine ARM64: guard the FEX SVE predicate setup
 
 `wine-arm64-sve-payload-guard.patch` changes `dlls/ntdll/unix/signal_arm64.c`.

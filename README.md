@@ -159,6 +159,12 @@ Windows games run through an ARM64 Proton build (for example GE-Proton's
 Wine signal-handling fix that ARM64 Proton currently needs on CPUs that
 implement SME without SVE.
 
+**Contributing Proton/component patches:** The carried `proton/*.patch` queue
+in this repository is frozen pending the 2 January 2027 update and will be
+retired afterward. Open all new Proton, Wine, vkd3d-proton, DXVK and FEX pull
+requests directly in `aurora-silicon/{Proton,wine,vkd3d-proton,dxvk,fex}`
+instead (wired together in `aurora-silicon/Proton` `main` @ `bcef35274d`).
+
 With Aurora Proton installed, press Play: no launch option, environment
 variable or compatibility setting is needed. Steam would otherwise run Windows
 games in Proton Experimental or in the tool Valve names for the title, so the
